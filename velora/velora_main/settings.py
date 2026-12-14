@@ -304,6 +304,12 @@ VELORA_EMAIL_FROM_NAME = os.getenv('VELORA_EMAIL_FROM_NAME', 'Velora')
 # Credited in every email footer as Velora's parent company.
 VELORA_PARENT_COMPANY = os.getenv('VELORA_PARENT_COMPANY', 'Genmars Tech')
 VELORA_PARENT_COMPANY_URL = os.getenv('VELORA_PARENT_COMPANY_URL', '')
+# Velora's own social profiles, linked in every email footer. Keep in step with VELORA_SOCIALS in
+# the frontend (src/lib/seo.ts). To add TikTok, add ('TikTok', 'https://www.tiktok.com/@...').
+VELORA_SOCIAL_LINKS = [
+    ('Instagram', 'https://www.instagram.com/velora_bookings/'),
+    ('Facebook', 'https://www.facebook.com/velorabookings/'),
+]
 # Forgot password (identity/password_reset.py): how long a reset link works, in seconds.
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', str(60 * 60)))
 # Reset emails go out on a background thread so the response time does not show whether
