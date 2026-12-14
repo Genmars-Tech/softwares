@@ -309,6 +309,7 @@ VELORA_PARENT_COMPANY_URL = os.getenv('VELORA_PARENT_COMPANY_URL', '')
 VELORA_SOCIAL_LINKS = [
     ('Instagram', 'https://www.instagram.com/velora_bookings/'),
     ('Facebook', 'https://www.facebook.com/velorabookings/'),
+    ('TikTok', 'https://www.tiktok.com/@velora.bookings'),
 ]
 # Forgot password (identity/password_reset.py): how long a reset link works, in seconds.
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', str(60 * 60)))
