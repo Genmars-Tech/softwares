@@ -117,7 +117,7 @@ def email_subject(release):
 
 def render_announcement(release, owner):
     """(subject, text, html) for one owner."""
-    from notifications.emails import logo_url, parent_company
+    from notifications.emails import logo_url, parent_company, social_links, social_text_line
 
     site = settings.FRONTEND_URL
     first_name = (getattr(owner, 'full_name', '') or '').split(' ')[0]
@@ -137,6 +137,7 @@ def render_announcement(release, owner):
         '',
         '--',
         f'Velora · Bookings & appointments. Velora is a product of {parent_company()}.',
+        *([social_text_line()] if social_text_line() else []),
         'You are getting this because you run a business on Velora.',
         f'Stop these update emails: {unsubscribe}',
     ]
@@ -152,6 +153,7 @@ def render_announcement(release, owner):
         'site_url': site,
         'parent_company': parent_company(),
         'parent_company_url': getattr(settings, 'VELORA_PARENT_COMPANY_URL', ''),
+        'social_links': social_links(),
     })
     return subject, text, html
 

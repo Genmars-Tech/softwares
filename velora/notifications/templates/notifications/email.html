@@ -64,7 +64,8 @@
             {% else %}
               <a href="{{ site_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">Velora</a> · Bookings &amp; appointments
             {% endif %}
-            <br>Velora is a product of {% if parent_company_url %}<a href="{{ parent_company_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ parent_company }}</a>{% else %}<strong style="color:#627c69;font-weight:600;">{{ parent_company }}</strong>{% endif %}.
+            <br>Velora is a product of {% if parent_company_url %}<a href="{{ parent_company_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ parent_company }}</a>{% else %}<strong style="color:#627c69;font-weight:600;">{{ parent_company }}</strong>{% endif %}.{% if social_links %}
+            <br>Follow Velora on {% for s in social_links %}<a href="{{ s.url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ s.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}{% endif %}
           </td>
         </tr>
       </table>

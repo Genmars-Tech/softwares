@@ -29,6 +29,19 @@ def parent_company():
     return getattr(settings, 'VELORA_PARENT_COMPANY', 'Genmars Tech') or 'Genmars Tech'
 
 
+def social_links():
+    """Velora's own social profiles as [{'label', 'url'}], for email footers."""
+    return [{'label': label, 'url': url} for label, url in getattr(settings, 'VELORA_SOCIAL_LINKS', [])]
+
+
+def social_text_line():
+    """'Follow Velora: Instagram https://... · Facebook https://...', or '' when there are none."""
+    links = social_links()
+    if not links:
+        return ''
+    return 'Follow Velora: ' + ' · '.join(f"{s['label']} {s['url']}" for s in links)
+
+
 def text_footer(notification):
     """Footer for the plain-text part of an email."""
     return text_footer_for(notification.business, notification.recipient_type == 'customer')
@@ -91,6 +104,7 @@ def render_email(*, subject, body, business=None, for_customer=False):
         'site_url': settings.FRONTEND_URL,
         'parent_company': parent_company(),
         'parent_company_url': getattr(settings, 'VELORA_PARENT_COMPANY_URL', ''),
+        'social_links': social_links(),
     })
 
 
@@ -100,4 +114,6 @@ def text_footer_for(business=None, for_customer=False):
         line = f'Sent for {business.business_name} by Velora.'
     else:
         line = 'Velora · Bookings & appointments.'
-    return f'--\n{line} Velora is a product of {parent_company()}.'
+    footer = f'--\n{line} Velora is a product of {parent_company()}.'
+    social = social_text_line()
+    return f'{footer}\n{social}' if social else footer

@@ -55,7 +55,8 @@
         <tr>
           <td align="center" style="padding:22px 8px 0;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#9aa094;">
             <a href="{{ site_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">Velora</a> · Bookings &amp; appointments
-            <br>Velora is a product of {% if parent_company_url %}<a href="{{ parent_company_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ parent_company }}</a>{% else %}<strong style="color:#627c69;font-weight:600;">{{ parent_company }}</strong>{% endif %}.
+            <br>Velora is a product of {% if parent_company_url %}<a href="{{ parent_company_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ parent_company }}</a>{% else %}<strong style="color:#627c69;font-weight:600;">{{ parent_company }}</strong>{% endif %}.{% if social_links %}
+            <br>Follow Velora on {% for s in social_links %}<a href="{{ s.url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ s.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}{% endif %}
             <br>You’re getting this because you run a business on Velora. <a href="{{ unsubscribe_url }}" style="color:#627c69;">Stop update emails</a>
           </td>
         </tr>
