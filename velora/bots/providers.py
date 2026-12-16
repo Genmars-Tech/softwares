@@ -24,7 +24,7 @@ DEFAULT_TEMPLATES = {
     'booking_confirmed': 'velora_booking_confirmed',
     'follow_up': 'velora_book_again',
     'staff_new_booking': 'velora_new_booking',
-    'mpesa_check': 'velora_mpesa_check',
+    'mpesa_check': 'velora_fee_check',
     'default': 'velora_booking_update',
 }
 
@@ -165,7 +165,7 @@ def send_template(payload):
 
 
 def mpesa_fallback_payload(notification):
-    """The M-Pesa check on the already-approved new-booking template, until velora_mpesa_check is approved.
+    """The M-Pesa check on the already-approved new-booking template, until velora_fee_check is approved.
 
     "New booking request at Glow Salon: Jane booked <M-Pesa code ...> on <when>. Confirm or decline below."
     Its Confirm / Decline buttons carry the Paid / Not received answers.
@@ -210,11 +210,12 @@ def template_payload(notification):
         params = [first, business.business_name, booking.service.service_name]
         buttons = [f'again:{business.slug}']
     elif event == 'mpesa_check' and booking is not None and _pending_claim(booking) is not None:
-        # "M-Pesa check for {{1}}: {{2}} says they paid KES {{3}} for {{4}}. M-Pesa code: {{5}}. ..."
+        # "A customer has sent a commitment fee for a booking at {{1}}. Customer: {{2}} Booking: {{3}}
+        #  Amount: KES {{4}} Transaction code: {{5}} ..." (velora_fee_check)
         claim = _pending_claim(booking)
         name = templates['mpesa_check']
-        params = [business.business_name, booking.customer.full_name, f'{claim.amount:,.0f}',
-                  f'{_service(booking)} on {_when(booking)}', claim.code]
+        params = [business.business_name, booking.customer.full_name,
+                  f'{_service(booking)} on {_when(booking)}', f'{claim.amount:,.0f}', claim.code]
         buttons = [f'mp:{claim.id}', f'mn:{claim.id}']
     elif event == 'staff_new_booking' and booking is not None:
         name = templates['staff_new_booking']
@@ -250,7 +251,7 @@ class WhatsAppCloudProvider:
             try:
                 return send_template(payload)
             except http.ChatAPIError:
-                # velora_mpesa_check not approved yet: use the approved new-booking template instead.
+                # velora_fee_check not approved yet (or rejected): use the approved new-booking template instead.
                 if notification.event != 'mpesa_check' or _pending_claim(notification.booking) is None:
                     raise
                 return send_template(mpesa_fallback_payload(notification))

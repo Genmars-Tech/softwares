@@ -106,9 +106,11 @@ in settings):
 | `velora_book_again` | Hi {{1}}, thank you for visiting {{2}}. Ready for your next {{3}}? Tap below to pick a time. | Book again |
 | `velora_new_booking` | New booking request at {{1}}: {{2}} booked {{3}} on {{4}}. Confirm or decline below. | Confirm, Decline (in that order) |
 | `velora_booking_update` | Hi {{1}}, an update from {{2}}: {{3}} Reply here if you have any questions. | none |
-| `velora_mpesa_check` | M-Pesa check for {{1}}: {{2}} says they paid KES {{3}} for {{4}}. M-Pesa code: {{5}}. Check your M-Pesa messages, then tap Paid to confirm the booking or Not received to let it go. | Paid, Not received (in that order) |
+| `velora_fee_check` | A customer has sent a commitment fee for a booking at {{1}}.<br><br>Customer: {{2}}<br>Booking: {{3}}<br>Amount: KES {{4}}<br>Transaction code: {{5}}<br><br>Please check your M-Pesa messages for this transaction. Tap Paid to confirm the booking, or Not received to cancel it and free the time slot. Footer: Velora Bookings | Paid, Not received (in that order) |
 
-`velora_mpesa_check` is the owner's alert for a commitment fee (see below). Until Meta approves it, the
+`velora_fee_check` is the owner's alert for a commitment fee (see below). It replaces
+`velora_mpesa_check`, which Meta rejected (2026-12-16): one dense sentence with five variables. Until
+Meta approves it (or if it is ever rejected or paused), the
 check goes out on `velora_new_booking` instead, with the code in the message, and its Confirm / Decline
 buttons count as Paid / Not received.
 
