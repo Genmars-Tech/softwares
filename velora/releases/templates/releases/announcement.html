@@ -9,7 +9,7 @@
 </head>
 {% comment %}
   Release announcement to business owners. Same look as notifications/email.html:
-  cream #f8f7f2, deep green #3e5948, sage #627c69, ink #202b26.
+  cream #f8f7f2, Kenyan green #1a6533, mid green #32884f, ink #17281d, flag black #141414 + red #b8232f (rule only).
 {% endcomment %}
 <body style="margin:0;padding:0;background:#f8f7f2;-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f8f7f2;">{{ release.summary }}</div>
@@ -24,18 +24,20 @@
         </tr>
         <tr>
           <td style="background:#ffffff;border:1px solid #e8e8df;border-radius:14px;padding:32px 28px;font-family:'DM Sans',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#3b4740;">
-            <div style="margin:0 0 10px;font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#627c69;font-weight:600;">What’s new · Version {{ release.version }}</div>
-            <h1 style="margin:0 0 16px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.25;font-weight:normal;color:#202b26;">{{ release.title }}</h1>
+            <!-- Kenyan flag rule: black, red, green -->
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;"><tr><td width="12" height="3" style="width:12px;height:3px;font-size:0;line-height:0;background:#141414;">&nbsp;</td><td width="12" height="3" style="width:12px;height:3px;font-size:0;line-height:0;background:#b8232f;">&nbsp;</td><td width="12" height="3" style="width:12px;height:3px;font-size:0;line-height:0;background:#1a6533;">&nbsp;</td></tr></table>
+            <div style="margin:0 0 10px;font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#32884f;font-weight:600;">What’s new · Version {{ release.version }}</div>
+            <h1 style="margin:0 0 16px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.25;font-weight:normal;color:#17281d;">{{ release.title }}</h1>
             <p style="margin:0 0 14px;">{% if first_name %}Hi {{ first_name }},{% else %}Hi,{% endif %}</p>
             <p style="margin:0 0 22px;">{{ release.summary }}</p>
             {% for h in release.highlights %}
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;background:#f8f7f2;border-radius:10px;">
                 <tr>
                   <td width="34" style="padding:16px 0 16px 16px;vertical-align:top;">
-                    <div style="width:22px;height:22px;border-radius:11px;background:#3e5948;color:#ffffff;font-size:12px;line-height:22px;text-align:center;font-weight:600;">{{ forloop.counter }}</div>
+                    <div style="width:22px;height:22px;border-radius:11px;background:#1a6533;color:#ffffff;font-size:12px;line-height:22px;text-align:center;font-weight:600;">{{ forloop.counter }}</div>
                   </td>
                   <td style="padding:14px 16px 14px 10px;vertical-align:top;">
-                    <div style="font-size:15px;font-weight:600;color:#202b26;margin:0 0 2px;">{{ h.title }}</div>
+                    <div style="font-size:15px;font-weight:600;color:#17281d;margin:0 0 2px;">{{ h.title }}</div>
                     <div style="font-size:14px;color:#3b4740;">{{ h.body }}</div>
                   </td>
                 </tr>
@@ -43,21 +45,21 @@
             {% endfor %}
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 6px;">
               <tr>
-                <td style="border-radius:10px;background:#3e5948;">
+                <td style="border-radius:10px;background:#1a6533;">
                   <a href="{{ workspace_url }}" style="display:inline-block;padding:13px 22px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px;">Open your workspace</a>
                 </td>
               </tr>
             </table>
-            <p style="margin:16px 0 0;font-size:14px;"><a href="{{ changelog_url }}" style="color:#3e5948;font-weight:600;">See every update so far</a></p>
-            <p style="margin:22px 0 0;color:#202b26;">Warm regards,<br>The Velora team</p>
+            <p style="margin:16px 0 0;font-size:14px;"><a href="{{ changelog_url }}" style="color:#1a6533;font-weight:600;">See every update so far</a></p>
+            <p style="margin:22px 0 0;color:#17281d;">Warm regards,<br>The Velora team</p>
           </td>
         </tr>
         <tr>
           <td align="center" style="padding:22px 8px 0;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#9aa094;">
-            <a href="{{ site_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">Velora</a> · Bookings &amp; appointments
-            <br>Velora is a product of {% if parent_company_url %}<a href="{{ parent_company_url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ parent_company }}</a>{% else %}<strong style="color:#627c69;font-weight:600;">{{ parent_company }}</strong>{% endif %}.{% if social_links %}
-            <br>Follow Velora on {% for s in social_links %}<a href="{{ s.url }}" style="color:#627c69;text-decoration:none;font-weight:600;">{{ s.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}{% endif %}
-            <br>You’re getting this because you run a business on Velora. <a href="{{ unsubscribe_url }}" style="color:#627c69;">Stop update emails</a>
+            <a href="{{ site_url }}" style="color:#32884f;text-decoration:none;font-weight:600;">Velora</a> · Bookings &amp; appointments
+            <br>Velora is a product of {% if parent_company_url %}<a href="{{ parent_company_url }}" style="color:#32884f;text-decoration:none;font-weight:600;">{{ parent_company }}</a>{% else %}<strong style="color:#32884f;font-weight:600;">{{ parent_company }}</strong>{% endif %}.{% if social_links %}
+            <br>Follow Velora on {% for s in social_links %}<a href="{{ s.url }}" style="color:#32884f;text-decoration:none;font-weight:600;">{{ s.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}{% endif %}
+            <br>You’re getting this because you run a business on Velora. <a href="{{ unsubscribe_url }}" style="color:#32884f;">Stop update emails</a>
           </td>
         </tr>
       </table>
