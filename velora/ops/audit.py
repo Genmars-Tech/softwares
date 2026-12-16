@@ -141,6 +141,8 @@ TRACKED = [
     Tracked('bookings.Location', 'settings', 'location'),
     Tracked('bookings.Resource', 'settings', 'resource'),
     Tracked('bookings.Customer', 'customers', 'customer', name=lambda o: o.full_name),
+    Tracked('bookings.CommitmentPayment', 'booking', 'commitment fee', only={'status'},
+            name=lambda o: f'M-Pesa {o.code} KES {o.amount} for {o.business.business_name}'),
     Tracked('bookings.Booking', 'booking', 'booking', skip={'block_start', 'block_end'}, name=_booking_name),
     Tracked('billing.Subscription', 'billing', 'plan', business=lambda o: None,
             name=lambda o: f'{o.owner.email} ({o.plan})'),

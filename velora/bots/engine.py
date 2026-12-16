@@ -14,6 +14,7 @@ from datetime import datetime
 
 from django.utils import timezone
 
+from bookings import commitments
 from bookings import services as booking_services
 from bookings.models import Booking
 
@@ -202,9 +203,11 @@ class Conversation:
                     self.set_business(found)
                     self.action = 'menu'
 
-        # Owner buttons on a new-booking alert.
+        # Owner buttons on a new-booking alert, and Paid / Not received on an M-Pesa check.
         if self.action.startswith(('oc:', 'od:')):
             return self.owner_decision()
+        if self.action.startswith(('mp:', 'mn:')):
+            return self.owner_mpesa()
 
         # A business named in the button (from a reminder or follow-up message).
         if ':' in self.action and self.action.split(':')[0] in ('again', 'mine', 'menu', 'new'):
@@ -241,6 +244,8 @@ class Conversation:
             return self.replies
 
         svc.customer_for(self.account, self.business, self.channel)
+        if self.mpesa_code():
+            return self.replies
         self.route()
         return self.replies
 
@@ -511,8 +516,10 @@ class Conversation:
         if booking.status == Booking.Status.CONFIRMED:
             text = f'Booked: {booking_line(booking)}. See you then!'
         elif booking.status == Booking.Status.HELD:
-            text = (f'We are holding {booking_line(booking)} for you. Please pay the deposit of '
-                    f'{money(booking.deposit_amount)} to confirm it. {self.business.business_name} will share how to pay.')
+            self.state = {'awaiting': 'mpesa', 'bk': booking.id}
+            self.save()
+            return self.say(self.pay_text(booking), [Option(f'bk:{booking.id}', 'See booking'),
+                                                     Option('menu', 'Main menu')])
         else:
             text = (f'Request sent: {booking_line(booking)}. {self.business.business_name} will confirm it, '
                     'and I will message you here.')
@@ -536,10 +543,16 @@ class Conversation:
         if booking is None or booking.business_id != self.business.id:
             return self.my_bookings()
         options = []
+        extra = ''
+        if commitments.waiting_for_code(booking):
+            options.append(Option(f'pay:{booking.id}', 'Send M-Pesa code'))
+            extra = '\n' + self.pay_text(booking, intro=False)
+        elif booking.status == Booking.Status.HELD and booking.commitments.filter(status='submitted').exists():
+            extra = f'\nWaiting for {self.business.business_name} to check your M-Pesa payment.'
         if booking.is_active:
             options += [Option(f'rs:{booking.id}', 'Reschedule'), Option(f'cx:{booking.id}', 'Cancel')]
         options.append(Option('mine', 'Back'))
-        self.say(f'{booking_line(booking)}\nStatus: {booking.get_status_display()}', options)
+        self.say(f'{booking_line(booking)}\nStatus: {status_text(booking)}{extra}', options)
 
     def ask_cancel(self, arg):
         booking = svc.customer_booking(self.account, arg)
@@ -562,6 +575,66 @@ class Conversation:
         self.save()
         return self.choose_day('')
 
+    # -- commitment fee (M-Pesa code) ------------------------------------------
+
+    def pay_text(self, booking, intro=True):
+        policy = booking_services.get_policy(self.business)
+        steps = commitments.pay_instructions(policy, booking.deposit_amount, reference=booking.customer.full_name)
+        until = ''
+        if booking.hold_expires_at:
+            until = f' within {max(1, round((booking.hold_expires_at - timezone.now()).total_seconds() / 60))} minutes'
+        head = (f'We are holding {booking_line(booking)} for you.\n\n' if intro else '')
+        return (f'{head}To confirm it, pay the {money(booking.deposit_amount)} commitment fee to '
+                f'{self.business.business_name}:\n{steps}\n\nThen reply here with the M-Pesa code from your '
+                f'message (like SLK4H7R2TQ){until}. You can also paste the whole M-Pesa message.')
+
+    def mpesa_code(self):
+        """Take an M-Pesa code typed in the chat. True when the message was handled here."""
+        name, _, arg = self.action.partition(':')
+        if name == 'pay':
+            booking = svc.customer_booking(self.account, arg)
+            if booking is None or not commitments.waiting_for_code(booking):
+                return False
+            self.state = {'awaiting': 'mpesa', 'bk': booking.id}
+            self.save()
+            self.say(self.pay_text(booking, intro=False), [Option(f'bk:{booking.id}', 'See booking')])
+            return True
+        if self.action or not self.text:
+            return False
+        awaiting = self.state.get('awaiting') == 'mpesa'
+        if awaiting and self.text.lower() in GREETINGS:
+            self.state = {}
+            self.save()
+            return False
+        code = commitments.extract_code(self.text)
+        # Outside the "send your code" step, only a message that is clearly a code or an M-Pesa message.
+        if not awaiting and not (code and (len(self.text) <= 14 or 'confirmed' in self.text.lower())):
+            return False
+        booking = svc.customer_booking(self.account, self.state.get('bk')) if awaiting else None
+        if booking is None or booking.business_id != self.business.id or not commitments.waiting_for_code(booking):
+            booking = next((b for b in svc.upcoming(self.account, self.business)
+                            if commitments.waiting_for_code(b)), None)
+        if booking is None:
+            if awaiting:
+                self.state = {}
+                self.save()
+            return False
+        try:
+            claim = commitments.submit_code(booking, self.text, channel=self.channel)
+        except booking_services.BookingError as exc:
+            self.state = {'awaiting': 'mpesa', 'bk': booking.id}
+            self.save()
+            self.say(f'{exc.message}\n\nReply with the code to try again.',
+                     [Option(f'bk:{booking.id}', 'See booking'), Option('menu', 'Main menu')])
+            return True
+        self.state = {}
+        self.save()
+        self.say(f'Thank you! We sent your M-Pesa code {claim.code} to {self.business.business_name}. '
+                 f'They will check their M-Pesa and confirm {booking_line(booking)}. '
+                 'I will message you here as soon as they do.',
+                 [Option('mine', 'My bookings'), Option('menu', 'Main menu')])
+        return True
+
     # -- owner --------------------------------------------------------------
 
     def link_owner(self, token):
@@ -582,6 +655,29 @@ class Conversation:
             verb = booking.get_status_display()
         self.say(f'{verb}: {booking.customer.full_name}, {booking_line(booking)}. The customer has been told.')
         return self.replies
+
+    def owner_mpesa(self):
+        name, _, claim_id = self.action.partition(':')
+        claim = svc.owner_mpesa_decide(self.channel, self.identity.external_id, claim_id, paid=(name == 'mp'))
+        self.say(owner_mpesa_reply(claim))
+        return self.replies
+
+
+def owner_mpesa_reply(claim):
+    booking = claim.booking
+    if claim.status == 'confirmed':
+        return (f'Paid: {booking.customer.full_name}, {booking_line(booking)} is confirmed. '
+                'The customer has been told.')
+    return (f'Not received: {booking.customer.full_name}, {booking_line(booking)} was not set and the slot is '
+            'free again. The customer has been told.')
+
+
+def status_text(booking):
+    if booking.status == Booking.Status.HELD:
+        if booking.commitments.filter(status='submitted').exists():
+            return 'Checking your M-Pesa payment'
+        return 'Waiting for the commitment fee'
+    return booking.get_status_display()
 
 
 def _place(business):

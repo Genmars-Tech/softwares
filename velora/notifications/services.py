@@ -409,9 +409,10 @@ def booking_created(booking):
     status = booking.status
     if status == 'held':
         notify_customer(
-            booking, Notification.Event.BOOKING_CREATED, 'Booking on hold',
-            f'we are holding {_summary(booking)} for you. Please pay the deposit of '
-            f'{booking.deposit_amount} to confirm it.',
+            booking, Notification.Event.BOOKING_CREATED, 'Pay the commitment fee to confirm',
+            f'we are holding {_summary(booking)} for you. To confirm it, pay the commitment fee: '
+            f'{_pay_line(booking)} Then send us the M-Pesa code from your message (like SLK4H7R2TQ) '
+            f'on your booking page{_hold_until(booking)}.',
         )
     elif status == 'pending':
         notify_customer(
@@ -431,8 +432,10 @@ def booking_created(booking):
         notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_WALK_IN,
                               f'a walk-in is waiting for you: {_staff_line(booking)}.')
     else:
+        fee = (f' It is on hold until they pay the KES {_amount(booking.deposit_amount)} commitment fee; '
+               'you will get their M-Pesa code to check.' if status == 'held' else '')
         notify_team(booking, Notification.Event.STAFF_NEW_BOOKING,
-                    f'New booking: {booking.customer.full_name} for {_summary(booking)}.\n\n'
+                    f'New booking: {booking.customer.full_name} for {_summary(booking)}.{fee}\n\n'
                     f'{_customer_card(booking)}')
         _staff_new_booking(booking, booking.staff)
     _send_now(booking)
@@ -440,14 +443,14 @@ def booking_created(booking):
 
 def _staff_new_booking(booking, staff):
     waiting = {'pending': ' It is waiting for confirmation.',
-               'held': ' It is on hold until the deposit is paid.'}.get(booking.status, '')
+               'held': ' It is on hold until the commitment fee is paid.'}.get(booking.status, '')
     notify_staff_whatsapp(booking, staff, Notification.Event.STAFF_NEW_BOOKING,
                           f'you have a new booking: {_staff_line(booking)}.{waiting}')
 
 
-def booking_confirmed(booking):
+def booking_confirmed(booking, note=''):
     notify_customer(booking, Notification.Event.BOOKING_CONFIRMED, 'Booking confirmed',
-                    f'your booking is confirmed: {_summary(booking)}.')
+                    f'{note}your booking is confirmed: {_summary(booking)}.')
     notify_team(booking, Notification.Event.BOOKING_CONFIRMED,
                 f'Booking confirmed: {booking.customer.full_name} for {_summary(booking)}.\n\n'
                 f'{_customer_card(booking)}', chats=False)
@@ -517,13 +520,13 @@ def booking_cancelled(booking):
 def hold_expired(booking):
     cancel_scheduled(booking)
     notify_customer(booking, Notification.Event.HOLD_EXPIRED, 'Booking released',
-                    f'we did not receive the deposit for {_summary(booking)}, so the slot has been released. '
+                    f'we did not receive the commitment fee or M-Pesa code for {_summary(booking)}, so the slot has been released. '
                     f'You can book again here: {booking_page_link(booking.business)}', with_actions=False)
     notify_team(booking, Notification.Event.HOLD_EXPIRED,
-                f'Hold released: {booking.customer.full_name} did not pay the deposit for {_summary(booking)}, '
+                f'Hold released: {booking.customer.full_name} did not pay the commitment fee for {_summary(booking)}, '
                 f'so the slot is free again.\n\n{_customer_card(booking)}', chats=False)
     notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
-                          f'the deposit was not paid, so this booking is off your list: {_staff_line(booking)}.')
+                          f'the commitment fee was not paid, so this booking is off your list: {_staff_line(booking)}.')
     _send_now(booking)
 
 
@@ -562,6 +565,100 @@ def payment_receipt(payment):
                 f'Payment recorded: {payment.amount} ({payment.get_kind_display().lower()}, '
                 f'{payment.get_method_display().lower()}) from {booking.customer.full_name} for {_summary(booking)}. '
                 f'Balance due: {booking.balance_due}.\n\n{_customer_card(booking)}', chats=False)
+    _send_now(booking)
+
+
+# ---------------------------------------------------------------------------
+# Commitment fees (M-Pesa codes checked by the business)
+# ---------------------------------------------------------------------------
+
+def _amount(value):
+    return f'{value:,.0f}'
+
+
+def _pay_line(booking):
+    from bookings.commitments import pay_instructions
+    return pay_instructions(_policy(booking.business), booking.deposit_amount, reference=booking.customer.full_name)
+
+
+def _hold_until(booking):
+    if not booking.hold_expires_at:
+        return ''
+    from bookings.services import format_clock
+    local = booking.hold_expires_at.astimezone(_tz(booking.business))
+    return f' by {format_clock(local, _policy(booking.business))}, or the slot is released'
+
+
+def dashboard_link(booking, page='bookings'):
+    return f'{settings.FRONTEND_URL}/dashboard/{booking.business.slug}/{page}?booking={booking.id}'
+
+
+def notify_owner(booking, event, subject, message, *, chats=True):
+    """Email the business and alert the owner's chats, whatever "Team alerts" says.
+
+    For things only the owner can do (checking an M-Pesa payment), so they must always hear.
+    """
+    business = booking.business
+    created = []
+    inbox = business_inbox(business)
+    if inbox:
+        created.append(queue(business=business, booking=booking, event=event, channel='email', to_address=inbox,
+                             subject=subject, body=message, recipient_type='business',
+                             recipient_name=business.business_name))
+    if chats:
+        from bots.booking import owner_chat_targets
+        for channel, address, name in owner_chat_targets(business):
+            created.append(queue(business=business, booking=booking, event=event, channel=channel,
+                                 to_address=address, subject=subject, body=message, recipient_type='business',
+                                 recipient_name=name))
+    return created
+
+
+def mpesa_check(claim, reminder=False):
+    """Ask the owner to check their M-Pesa messages for this code, then tap Paid or Not received."""
+    booking = claim.booking
+    customer = booking.customer
+    again = 'Reminder: ' if reminder else ''
+    warn = f'\nNote: {claim.note}' if claim.note else ''
+    message = (
+        f'{again}Check your M-Pesa: {customer.full_name} says they paid the KES {_amount(claim.amount)} '
+        f'commitment fee for {_summary(booking)}.\n'
+        f'M-Pesa code: {claim.code}\n'
+        f'Phone: {customer.phone_number or "not given"}{warn}\n'
+        f'Look for this code in your M-Pesa messages, then tap Paid to confirm the booking or Not received '
+        f'to let it go.\nAnswer here: {dashboard_link(booking)}'
+    )
+    notify_owner(booking, Notification.Event.MPESA_CHECK,
+                 f'{again}Check M-Pesa code {claim.code}: {customer.full_name}', message)
+    _send_now(booking)
+
+
+def mpesa_submitted(claim):
+    booking = claim.booking
+    notify_customer(booking, Notification.Event.MPESA_SUBMITTED, 'M-Pesa code received',
+                    f'thank you! We sent your M-Pesa code {claim.code} to {booking.business.business_name}. '
+                    f'They will check their M-Pesa and confirm {_summary(booking)} shortly. '
+                    'Your slot is held meanwhile.')
+    mpesa_check(claim)
+
+
+def mpesa_rejected(claim):
+    booking = claim.booking
+    business = booking.business
+    contact = business.whatsapp_number or business.business_email or ''
+    reach = f' at {contact}' if contact else ''
+    notify_customer(booking, Notification.Event.MPESA_REJECTED, 'Commitment fee not received',
+                    f'{business.business_name} could not find a payment of KES {_amount(claim.amount)} with the '
+                    f'M-Pesa code {claim.code}, so {_summary(booking)} was not set. If you did pay, please contact '
+                    f'them{reach} with your M-Pesa message. You can book again here: {booking_page_link(business)}',
+                    with_actions=False)
+    notify_team(booking, Notification.Event.MPESA_REJECTED,
+                f'Not received: M-Pesa code {claim.code} from {booking.customer.full_name} was marked as not '
+                f'received, so {_summary(booking)} was not set and the slot is free.\n\n{_customer_card(booking)}',
+                chats=False)
+    notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                          f'the commitment fee was not received, so this booking is off your list: '
+                          f'{_staff_line(booking)}.')
     _send_now(booking)
 
 

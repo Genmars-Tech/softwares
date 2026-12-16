@@ -230,7 +230,51 @@ def _support(now):
     return out
 
 
-CHECKS = [_payments, _notifications, _errors, _security, _onboarding, _billing, _support]
+def _commitments(now):
+    """Commitment fees: owners slow to check M-Pesa codes, reused codes, many "not received"."""
+    from bookings.commitments import SLOW_AFTER
+    from bookings.models import BookingEvent, CommitmentPayment
+
+    out = []
+    slow = (CommitmentPayment.objects.filter(status='submitted', booking__status='held',
+                                             submitted_at__lt=now - SLOW_AFTER)
+            .select_related('business', 'booking__customer'))
+    n = slow.count()
+    if n:
+        out.append(_flag(
+            'commitments.slow', 'warning' if n < 5 else 'critical',
+            f'{_n(n, "M-Pesa code", "M-Pesa codes")} waiting over 2 hours for the owner',
+            'Customers paid a commitment fee and are waiting. Nudge the owner to tap Paid or Not received.',
+            n, '/admin/commitment-fees?status=slow',
+            [f'{c.code} · KES {c.amount:,.0f} · {c.business.business_name} · {c.booking.customer.full_name}'
+             for c in slow[:6]]))
+    reused = BookingEvent.objects.filter(action='mpesa_code_reused', created_at__gte=now - timedelta(days=7))
+    n = reused.count()
+    if n:
+        out.append(_flag(
+            'commitments.reused', 'warning' if n < 3 else 'critical',
+            f'{_n(n, "attempt", "attempts")} to reuse an M-Pesa code this week',
+            'Someone typed a code that was already used. It was refused, but repeat attempts can mean fraud.',
+            n, '/admin/commitment-fees',
+            [f'{e.data.get("code")} · {e.booking.business.business_name} · {e.booking.customer.full_name}'
+             for e in reused.select_related('booking__business', 'booking__customer')[:6]]))
+    rows = (CommitmentPayment.objects.filter(submitted_at__gte=now - timedelta(days=30))
+            .values('business__business_name')
+            .annotate(total=Count('id'), rejected=Count('id', filter=Q(status='rejected')))
+            .filter(total__gte=5))
+    high = [r for r in rows if r['rejected'] * 2 >= r['total']]
+    if high:
+        out.append(_flag(
+            'commitments.rejections', 'warning', f'{_n(len(high), "business marks", "businesses mark")} most '
+            'M-Pesa codes as not received',
+            'Half or more of their codes this month were "Not received". Customers may be gaming it, or the '
+            'owner may be checking the wrong M-Pesa line.',
+            len(high), '/admin/commitment-fees?status=rejected',
+            [f'{r["business__business_name"]} · {r["rejected"]} of {r["total"]} not received' for r in high[:6]]))
+    return out
+
+
+CHECKS = [_payments, _commitments, _notifications, _errors, _security, _onboarding, _billing, _support]
 
 
 def red_flags(now=None):

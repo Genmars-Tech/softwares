@@ -542,6 +542,81 @@ class PaymentListView(StaffView):
         return Response(data)
 
 
+class CommitmentFeesView(StaffView):
+    """Commitment fees paid by M-Pesa across Velora: codes, owners' answers, red flags."""
+
+    def get(self, request):
+        from bookings.commitments import SLOW_AFTER
+        from django.db.models import Avg, F, Sum
+
+        from bookings.models import BookingEvent, BookingPolicy, CommitmentPayment
+
+        p = request.query_params
+        now = timezone.now()
+        qs = CommitmentPayment.objects.select_related('business', 'booking__customer', 'booking__service',
+                                                      'reviewed_by').order_by('-submitted_at')
+        st = p.get('status')
+        if st == 'slow':
+            qs = qs.filter(status='submitted', booking__status='held', submitted_at__lt=now - SLOW_AFTER)
+        elif st:
+            qs = qs.filter(status=st)
+        if p.get('business'):
+            qs = qs.filter(business_id=p['business'])
+        if p.get('q'):
+            q = p['q']
+            qs = qs.filter(Q(code__icontains=q) | Q(business__business_name__icontains=q)
+                           | Q(booking__customer__full_name__icontains=q)
+                           | Q(booking__customer__phone_number__icontains=q))
+
+        def row(x):
+            b = x.booking
+            waited = (x.reviewed_at or now) - x.submitted_at
+            return {
+                'id': x.pk, 'code': x.code, 'amount': x.amount, 'status': x.status,
+                'status_label': x.get_status_display(), 'business': _biz(x.business),
+                'customer': b.customer.full_name, 'customer_phone': b.customer.phone_number,
+                'service': b.service.service_name, 'start': b.start, 'booking_status': b.status,
+                'channel': x.channel, 'reviewed_via': x.reviewed_via, 'reviewed_by': _who(x.reviewed_by),
+                'note': x.note, 'submitted_at': x.submitted_at, 'reviewed_at': x.reviewed_at,
+                'minutes_waited': round(waited.total_seconds() / 60),
+            }
+
+        data = _page(request, qs, row)
+        all_claims = CommitmentPayment.objects.all()
+        month = all_claims.filter(submitted_at__gte=now - timedelta(days=30))
+        decided = month.exclude(reviewed_at=None)
+        avg = decided.aggregate(v=Avg(F('reviewed_at') - F('submitted_at')))['v']
+        data['summary'] = {
+            'waiting': all_claims.filter(status='submitted', booking__status='held').count(),
+            'slow': all_claims.filter(status='submitted', booking__status='held',
+                                      submitted_at__lt=now - SLOW_AFTER).count(),
+            'confirmed_30d': month.filter(status='confirmed').count(),
+            'rejected_30d': month.filter(status='rejected').count(),
+            'confirmed_amount_30d': month.filter(status='confirmed').aggregate(v=Sum('amount'))['v'] or 0,
+            'average_minutes_to_answer': round(avg.total_seconds() / 60) if avg else None,
+            'reused_codes_30d': BookingEvent.objects.filter(action='mpesa_code_reused',
+                                                            created_at__gte=now - timedelta(days=30)).count(),
+            'businesses_using': BookingPolicy.objects.filter(deposit_required=True).count(),
+        }
+        data['reused'] = [
+            {'code': e.data.get('code'), 'business': _biz(e.booking.business), 'customer': e.booking.customer.full_name,
+             'customer_phone': e.booking.customer.phone_number, 'at': e.created_at,
+             'original_business': e.data.get('original_business')}
+            for e in BookingEvent.objects.filter(action='mpesa_code_reused')
+            .select_related('booking__business', 'booking__customer').order_by('-created_at')[:20]
+        ]
+        data['by_business'] = [
+            {'business': {'id': r['business_id'], 'name': r['business__business_name'],
+                          'slug': r['business__slug']},
+             'total': r['total'], 'confirmed': r['confirmed'], 'rejected': r['rejected'], 'waiting': r['waiting']}
+            for r in month.values('business_id', 'business__business_name', 'business__slug').annotate(
+                total=Count('id'), confirmed=Count('id', filter=Q(status='confirmed')),
+                rejected=Count('id', filter=Q(status='rejected')),
+                waiting=Count('id', filter=Q(status='submitted'))).order_by('-total')[:20]
+        ]
+        return Response(data)
+
+
 class NotificationListView(StaffView):
     def get(self, request):
         from notifications.models import Notification

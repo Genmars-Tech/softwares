@@ -106,6 +106,22 @@ in settings):
 | `velora_book_again` | Hi {{1}}, thank you for visiting {{2}}. Ready for your next {{3}}? Tap below to pick a time. | Book again |
 | `velora_new_booking` | New booking request at {{1}}: {{2}} booked {{3}} on {{4}}. Confirm or decline below. | Confirm, Decline (in that order) |
 | `velora_booking_update` | Hi {{1}}, an update from {{2}}: {{3}} Reply here if you have any questions. | none |
+| `velora_mpesa_check` | M-Pesa check for {{1}}: {{2}} says they paid KES {{3}} for {{4}}. M-Pesa code: {{5}}. Check your M-Pesa messages, then tap Paid to confirm the booking or Not received to let it go. | Paid, Not received (in that order) |
+
+`velora_mpesa_check` is the owner's alert for a commitment fee (see below). Until Meta approves it, the
+check goes out on `velora_new_booking` instead, with the code in the message, and its Confirm / Decline
+buttons count as Paid / Not received.
+
+### Commitment fees (M-Pesa codes)
+
+When a business asks for a commitment fee (Settings > Commitment fee), a booking made on the web, in
+WhatsApp or in Telegram is held while the customer pays the business's own till, paybill or phone
+number in M-Pesa. In the chat the bot shows how to pay and asks for the code; the customer replies with
+the code or pastes the whole M-Pesa message. The owner gets an alert on email, the dashboard, and their
+WhatsApp / Telegram (always, whatever "Team alerts" says) with **Paid** and **Not received** buttons
+(`mp:<id>`, `mn:<id>`), and once more after 20 minutes without an answer (`process_notifications`).
+Codes are unique across Velora, so a payment cannot be used twice; reuse attempts show in the admin
+console.
 
 ### Staff alerts
 

@@ -24,8 +24,20 @@ DEFAULT_TEMPLATES = {
     'booking_confirmed': 'velora_booking_confirmed',
     'follow_up': 'velora_book_again',
     'staff_new_booking': 'velora_new_booking',
+    'mpesa_check': 'velora_mpesa_check',
     'default': 'velora_booking_update',
 }
+
+
+def _pending_claim(booking):
+    if booking is None:
+        return None
+    from bookings.models import CommitmentPayment
+    return booking.commitments.filter(status=CommitmentPayment.Status.SUBMITTED).first()
+
+
+def mpesa_buttons(claim):
+    return [Option(f'mp:{claim.id}', 'Paid'), Option(f'mn:{claim.id}', 'Not received')]
 
 
 def buttons_for(notification):
@@ -35,6 +47,9 @@ def buttons_for(notification):
     if notification.recipient_type == 'staff':
         return []  # staff alerts link to their own bookings page; only the owner confirms
     if notification.recipient_type != 'customer':
+        if notification.event == 'mpesa_check':
+            claim = _pending_claim(booking)
+            return mpesa_buttons(claim) if claim else []
         if (booking is not None and notification.event == 'staff_new_booking'
                 and booking.status in ('pending', 'held')):
             return [Option(f'oc:{booking.id}', 'Confirm'), Option(f'od:{booking.id}', 'Decline')]
@@ -149,6 +164,29 @@ def send_template(payload):
     ) from last
 
 
+def mpesa_fallback_payload(notification):
+    """The M-Pesa check on the already-approved new-booking template, until velora_mpesa_check is approved.
+
+    "New booking request at Glow Salon: Jane booked <M-Pesa code ...> on <when>. Confirm or decline below."
+    Its Confirm / Decline buttons carry the Paid / Not received answers.
+    """
+    templates = {**DEFAULT_TEMPLATES, **getattr(settings, 'WHATSAPP_TEMPLATES', {})}
+    booking, business = notification.booking, notification.business
+    claim = _pending_claim(booking)
+    name = templates['staff_new_booking']
+    params = [business.business_name, booking.customer.full_name,
+              f'{_service(booking)}. Check M-Pesa code {claim.code} for KES {claim.amount:,.0f}: '
+              f'Confirm = Paid, Decline = Not received',
+              _when(booking)]
+    components = [{'type': 'body', 'parameters': [{'type': 'text', 'text': _param(p)} for p in params]}]
+    for index, payload in enumerate([f'mp:{claim.id}', f'mn:{claim.id}']):
+        components.append({'type': 'button', 'sub_type': 'quick_reply', 'index': str(index),
+                           'parameters': [{'type': 'payload', 'payload': payload}]})
+    return {'to': whatsapp.wa_id(notification.to_address), 'type': 'template',
+            'template': {'name': name, 'language': {'code': template_languages(name)[0]},
+                         'components': components}}
+
+
 def template_payload(notification):
     templates = {**DEFAULT_TEMPLATES, **getattr(settings, 'WHATSAPP_TEMPLATES', {})}
     booking, business = notification.booking, notification.business
@@ -171,6 +209,13 @@ def template_payload(notification):
         name = templates['follow_up']
         params = [first, business.business_name, booking.service.service_name]
         buttons = [f'again:{business.slug}']
+    elif event == 'mpesa_check' and booking is not None and _pending_claim(booking) is not None:
+        # "M-Pesa check for {{1}}: {{2}} says they paid KES {{3}} for {{4}}. M-Pesa code: {{5}}. ..."
+        claim = _pending_claim(booking)
+        name = templates['mpesa_check']
+        params = [business.business_name, booking.customer.full_name, f'{claim.amount:,.0f}',
+                  f'{_service(booking)} on {_when(booking)}', claim.code]
+        buttons = [f'mp:{claim.id}', f'mn:{claim.id}']
     elif event == 'staff_new_booking' and booking is not None:
         name = templates['staff_new_booking']
         params = [business.business_name, booking.customer.full_name, _service(booking), _when(booking)]
@@ -201,7 +246,14 @@ class WhatsAppCloudProvider:
         try:
             if whatsapp.in_session(to):
                 return whatsapp.send(whatsapp.message_payload(to, as_reply(notification)))
-            return send_template(template_payload(notification))
+            payload = template_payload(notification)
+            try:
+                return send_template(payload)
+            except http.ChatAPIError:
+                # velora_mpesa_check not approved yet: use the approved new-booking template instead.
+                if notification.event != 'mpesa_check' or _pending_claim(notification.booking) is None:
+                    raise
+                return send_template(mpesa_fallback_payload(notification))
         except http.ChatAPIError as exc:
             raise ProviderError(f'WhatsApp: {exc}') from exc
 

@@ -630,3 +630,97 @@ class TemplateLanguageTests(TransactionTestCase):
         with mock.patch('bots.http.post_json', api_error), self.assertRaises(http.ChatAPIError):
             providers.send_template(self.payload())
         self.assertEqual(api_error.call_count, 1)
+
+
+class CommitmentFeeChatTests(BotTestCase):
+    """Commitment fee in WhatsApp: the customer sends the M-Pesa code, the owner taps Paid."""
+
+    def setUp(self):
+        super().setUp()
+        policy = booking_services.get_policy(self.business)
+        policy.deposit_required = True
+        policy.deposit_percentage = Decimal('50')
+        policy.mpesa_method = 'paybill'
+        policy.mpesa_number = '247247'
+        policy.mpesa_account = '0712345678'
+        policy.save()
+        self.bot.alert_owner_whatsapp = True
+        self.bot.save()
+
+    def wa_book(self):
+        self.wa_post([self.wa_text('ref: glow-salon')])
+        self.wa_post([self.wa_tap('new', kind='button_reply')])
+        self.wa_post([self.wa_tap(f'svc:{self.service.id}')])
+        self.wa_post([self.wa_tap(f'day:{self.monday:%Y%m%d}')])
+        self.wa_post([self.wa_tap(f'slot:{self.monday:%Y%m%d}0900')])
+        self.wa_post([self.wa_tap('ok', kind='button_reply')])
+        return Booking.objects.get()
+
+    def last_text(self, to='254722222222'):
+        msg = [p for p in self.api.whatsapp() if p['to'] == to][-1]
+        if msg['type'] == 'interactive':
+            return msg['interactive']['body']['text']
+        return msg.get('text', {}).get('body', '')
+
+    def test_code_in_chat_then_owner_taps_paid(self):
+        booking = self.wa_book()
+        self.assertEqual(booking.status, 'held')
+        text = self.last_text()
+        self.assertIn('Pay Bill. Business number 247247, account 0712345678, amount KES 500', text)
+        self.assertIn('reply here with the M-Pesa code', text)
+
+        self.wa_post([self.wa_text('nonsense')])
+        self.assertIn('does not look like an M-Pesa code', self.last_text())
+        self.wa_post([self.wa_text('SLK4H7R2TQ Confirmed. Ksh500.00 paid to GLOW SALON.')])
+        self.assertIn('We sent your M-Pesa code SLK4H7R2TQ to Glow Salon', self.last_text())
+
+        # The owner's WhatsApp gets the check (template outside the 24h window) with Paid / Not received.
+        claim = booking.commitments.get()
+        template = [p for p in self.api.whatsapp() if p['to'] == '254700000000'][-1]['template']
+        self.assertEqual(template['name'], 'velora_mpesa_check')
+        params = [p['text'] for p in template['components'][0]['parameters']]
+        self.assertEqual(params[1:3], ['Wanjiru Kamau', '500'])
+        self.assertEqual(params[4], 'SLK4H7R2TQ')
+        self.assertEqual([c['parameters'][0]['payload'] for c in template['components'][1:]],
+                         [f'mp:{claim.id}', f'mn:{claim.id}'])
+
+        # The customer cannot answer for the owner.
+        self.wa_post([{'from': '254722222222', 'id': 'wamid.c1', 'type': 'button',
+                       'button': {'payload': f'mp:{claim.id}'}}])
+        self.assertIn('Only the business', self.last_text())
+        self.wa_post([{'from': '254700000000', 'id': 'wamid.c2', 'type': 'button',
+                       'button': {'payload': f'mp:{claim.id}'}}])
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'confirmed')
+        self.assertIn('Paid: Wanjiru Kamau', self.last_text('254700000000'))
+        confirmed = Notification.objects.get(booking=booking, event='booking_confirmed', channel='whatsapp')
+        self.assertIn('received your KES 500 commitment fee', confirmed.body)
+
+    def test_owner_taps_not_received(self):
+        booking = self.wa_book()
+        self.wa_post([self.wa_text('slk4h7r2tq')])
+        claim = booking.commitments.get()
+        self.wa_post([{'from': '254700000000', 'id': 'wamid.c3', 'type': 'button',
+                       'button': {'payload': f'mn:{claim.id}'}}])
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'cancelled')
+        self.assertTrue(Notification.objects.filter(booking=booking, event='mpesa_rejected',
+                                                    channel='whatsapp').exists())
+
+    def test_falls_back_to_the_new_booking_template_until_approved(self):
+        booking = self.wa_book()
+        api = MissingTranslationAPI({'velora_new_booking': {'en'}, 'velora_booking_update': {'en'}})
+        with mock.patch('bots.http.post_json', api):
+            self.wa_post([self.wa_text('SLK4H7R2TQ')])
+        claim = booking.commitments.get()
+        sent = [p for _, p in api.calls if p.get('to') == '254700000000' and p.get('type') == 'template']
+        self.assertEqual(sent[-1]['template']['name'], 'velora_new_booking')
+        self.assertIn('Check M-Pesa code SLK4H7R2TQ', sent[-1]['template']['components'][0]['parameters'][2]['text'])
+        self.assertEqual(sent[-1]['template']['components'][1]['parameters'][0]['payload'], f'mp:{claim.id}')
+        alert = Notification.objects.get(booking=booking, event='mpesa_check', channel='whatsapp')
+        self.assertEqual(alert.status, 'sent')
+        # Old-style Confirm on that booking means Paid.
+        self.wa_post([{'from': '254700000000', 'id': 'wamid.c4', 'type': 'button',
+                       'button': {'payload': f'oc:{booking.id}'}}])
+        claim.refresh_from_db()
+        self.assertEqual(claim.status, 'confirmed')

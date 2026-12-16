@@ -20,12 +20,12 @@ from customers import services as customer_accounts
 from notifications import services as notify
 from notifications.models import Notification
 
-from . import services
+from . import commitments, services
 from .models import (
-    Booking, BookingEvent, Customer, FunnelEvent, Location, Resource, TimeOff, WaitlistEntry, WorkingHours,
+    Booking, BookingEvent, CommitmentPayment, Customer, FunnelEvent, Location, Resource, TimeOff, WaitlistEntry, WorkingHours,
 )
 from .serializers import (
-    BookingCreateSerializer, BookingEventSerializer, BookingPolicySerializer, BookingSerializer,
+    commitment_row, BookingCreateSerializer, BookingEventSerializer, BookingPolicySerializer, BookingSerializer,
     CancelSerializer, CustomerSerializer, LocationSerializer, NotificationSerializer, PublicBookingInputSerializer,
     PublicBookingSerializer, PublicServiceSerializer, PublicStaffSerializer, RecordPaymentSerializer,
     RescheduleSerializer, ResourceSerializer, TimeOffSerializer, WaitlistEntrySerializer, WorkingHoursSerializer,
@@ -165,7 +165,7 @@ class CustomerViewSet(BusinessScopedMixin, viewsets.ModelViewSet):
     @action(detail=True)
     def bookings(self, request, pk=None):
         customer = self.get_object()
-        qs = customer.bookings.select_related('service', 'staff', 'customer').prefetch_related('payments')
+        qs = customer.bookings.select_related('service', 'staff', 'customer').prefetch_related('payments', 'commitments')
         return Response(BookingSerializer(qs.order_by('-start'), many=True).data)
 
 
@@ -174,7 +174,7 @@ class BookingViewSet(BusinessScopedMixin, mixins.ListModelMixin, mixins.Retrieve
     """Bookings of one business. Status changes go through the actions below so
     every rule and notification fires the same way."""
 
-    queryset = Booking.objects.select_related('customer', 'service', 'staff', 'business').prefetch_related('payments')
+    queryset = Booking.objects.select_related('customer', 'service', 'staff', 'business').prefetch_related('payments', 'commitments')
     serializer_class = BookingSerializer
 
     def get_queryset(self):
@@ -444,9 +444,11 @@ class PublicBusinessView(PublicAPIView):
             'whatsapp_number': business.whatsapp_number,
             'business_email': business.business_email,
             # Services nobody can currently do (no team, skills or hours) are flagged, not hidden.
+            # commitment_fee: what the customer pays by M-Pesa before the booking is set (0 = none).
             'services': [
-                {**row, 'bookable': row['id'] not in unbookable}
-                for row in PublicServiceSerializer(services_qs, many=True).data
+                {**row, 'bookable': row['id'] not in unbookable,
+                 'commitment_fee': str(services.deposit_for(svc, policy))}
+                for row, svc in zip(PublicServiceSerializer(services_qs, many=True).data, services_qs)
             ],
             'accepting_bookings': readiness['ready'],
             # Book in WhatsApp instead: opens the Velora number with this business's reference.
@@ -463,6 +465,9 @@ class PublicBusinessView(PublicAPIView):
                 'reschedule_window_hours': policy.reschedule_window_hours,
                 'deposit_required': policy.deposit_required,
                 'deposit_percentage': str(policy.deposit_percentage),
+                'deposit_scope': policy.deposit_scope,
+                'hold_minutes': policy.hold_minutes,
+                'mpesa': commitments.payment_details(policy) if policy.deposit_required else None,
                 'cancellation_fee_percentage': str(policy.cancellation_fee_percentage),
                 'late_arrival_grace_minutes': policy.late_arrival_grace_minutes,
                 'policy_notes': policy.policy_notes,
@@ -561,7 +566,7 @@ class PublicBookingCreateView(PublicAPIView):
 class PublicManageView(PublicAPIView):
     def get_booking(self, token):
         return get_object_or_404(
-            Booking.objects.select_related('service', 'staff', 'customer', 'business').prefetch_related('payments'),
+            Booking.objects.select_related('service', 'staff', 'customer', 'business').prefetch_related('payments', 'commitments'),
             manage_token=token,
         )
 
@@ -620,9 +625,25 @@ class PublicConfirmView(PublicManageView):
     def post(self, request, token):
         booking = self.get_booking(token)
         if booking.status == Booking.Status.HELD:
-            return Response({'detail': 'Please pay the deposit to confirm this booking.'}, status=400)
+            return Response({'detail': 'Please pay the commitment fee and send the M-Pesa code to confirm '
+                                       'this booking.'}, status=400)
         try:
             services.confirm_booking(booking, actor_type=BookingEvent.Actor.CUSTOMER)
+        except services.BookingError as exc:
+            return booking_error_response(exc)
+        return self.get(request, token)
+
+
+class PublicMpesaCodeView(PublicManageView):
+    """The customer sends the M-Pesa code (or the whole M-Pesa message) for the commitment fee."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'public_booking'
+
+    def post(self, request, token):
+        booking = self.get_booking(token)
+        try:
+            commitments.submit_code(booking, str(request.data.get('code') or '')[:1000], channel='web')
         except services.BookingError as exc:
             return booking_error_response(exc)
         return self.get(request, token)
@@ -769,6 +790,55 @@ class PaymentsView(AnalyticsMixin, APIView):
         from .overview import build_payments
         business, date_from, date_to, _ = self.report_args(request)
         return Response(build_payments(business, date_from, date_to))
+
+
+class CommitmentListView(BusinessScopedMixin, APIView):
+    """GET ?business=<id>&status=submitted|confirmed|rejected: M-Pesa codes customers sent."""
+
+    def get(self, request):
+        business = self.get_business()
+        qs = (CommitmentPayment.objects.filter(business=business)
+              .select_related('booking__customer', 'booking__service', 'booking__staff'))
+        status_filter = request.query_params.get('status')
+        if status_filter == 'submitted':
+            qs = commitments.awaiting_check(business).select_related(
+                'booking__customer', 'booking__service', 'booking__staff')
+        elif status_filter:
+            qs = qs.filter(status=status_filter)
+        tz = services.business_tz(services.get_policy(business))
+        rows = []
+        for claim in qs[:100]:
+            b = claim.booking
+            rows.append({
+                **commitment_row(claim),
+                'booking': {
+                    'id': b.id, 'status': b.status, 'start': b.start, 'service_name': b.service.service_name,
+                    'staff_name': b.staff.staff_name if b.staff else None, 'customer_name': b.customer.full_name,
+                    'customer_phone': b.customer.phone_number,
+                },
+            })
+        return Response({
+            'timezone': str(tz),
+            'waiting': commitments.awaiting_check(business).count(),
+            'results': rows,
+        })
+
+
+class CommitmentDecideView(BusinessScopedMixin, APIView):
+    """POST {paid: true|false, reason?}: the owner checked their M-Pesa messages."""
+
+    def post(self, request, pk):
+        claim = get_object_or_404(CommitmentPayment.objects.filter(business__business_owner=request.user), pk=pk)
+        paid = request.data.get('paid')
+        if not isinstance(paid, bool):
+            return Response({'paid': ['Send true (paid) or false (not received).']}, status=400)
+        try:
+            claim = commitments.decide(claim, paid, actor=request.user, via='dashboard',
+                                       reason=str(request.data.get('reason') or '')[:200])
+        except services.BookingError as exc:
+            return booking_error_response(exc)
+        claim.refresh_from_db()
+        return Response(commitment_row(claim))
 
 
 class StaffScheduleView(PublicAPIView):

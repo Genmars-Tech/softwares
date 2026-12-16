@@ -113,8 +113,12 @@ def money(value):
 
 
 def deposit_for(service, policy):
+    """The commitment fee (deposit) a customer pays before this service's booking is set."""
     if not policy.deposit_required:
         return Decimal('0')
+    if policy.deposit_scope == BookingPolicy.DepositScope.SELECTED:
+        # Only services the owner gave their own amount.
+        return money(service.deposit_amount) if service.deposit_amount else Decimal('0')
     if service.deposit_amount is not None:
         return money(service.deposit_amount)
     return money(service.price * policy.deposit_percentage / Decimal('100'))
@@ -474,6 +478,10 @@ def _check_booking_window(policy, start):
         raise BookingError(f'Bookings can be made up to {policy.max_advance_days} days ahead.', 'start')
 
 
+# Where customers book themselves (a commitment fee applies to these).
+CUSTOMER_CHANNELS = (Booking.Channel.ONLINE, Booking.Channel.WHATSAPP, Booking.Channel.TELEGRAM)
+
+
 @transaction.atomic
 def create_booking(*, business, service, customer, start, staff=None, channel=Booking.Channel.ONLINE,
                    intake_notes='', internal_notes='', actor=None, actor_type=BookingEvent.Actor.CUSTOMER,
@@ -501,7 +509,8 @@ def create_booking(*, business, service, customer, start, staff=None, channel=Bo
     if status is None:
         if walk_in:
             status = Booking.Status.CONFIRMED
-        elif deposit > 0 and channel == Booking.Channel.ONLINE:
+        elif deposit > 0 and actor_type == BookingEvent.Actor.CUSTOMER and channel in CUSTOMER_CHANNELS:
+            # The customer pays the commitment fee first; the slot is held until they do.
             status = Booking.Status.HELD
         elif policy.auto_confirm or actor_type == BookingEvent.Actor.OWNER:
             status = Booking.Status.CONFIRMED
@@ -686,7 +695,8 @@ def check_in(booking, actor=None):
 
 
 @transaction.atomic
-def record_payment(booking, *, amount, kind, method=Payment.Method.CASH, reference='', actor=None):
+def record_payment(booking, *, amount, kind, method=Payment.Method.CASH, reference='', actor=None,
+                   receipt=True, confirm_note=''):
     from notifications import services as notify
     amount = money(amount)
     if amount <= 0:
@@ -704,8 +714,9 @@ def record_payment(booking, *, amount, kind, method=Payment.Method.CASH, referen
         booking.hold_expires_at = None
         booking.save(update_fields=['status', 'confirmed_at', 'hold_expires_at', 'updated_at'])
         log_event(booking, 'confirmed', from_status=Booking.Status.HELD, note='Deposit received')
-        transaction.on_commit(lambda: notify.booking_confirmed(booking))
-    transaction.on_commit(lambda: notify.payment_receipt(payment))
+        transaction.on_commit(lambda: notify.booking_confirmed(booking, note=confirm_note))
+    if receipt:
+        transaction.on_commit(lambda: notify.payment_receipt(payment))
     return payment
 
 
