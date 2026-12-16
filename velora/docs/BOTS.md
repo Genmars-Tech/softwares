@@ -106,10 +106,12 @@ in settings):
 | `velora_book_again` | Hi {{1}}, thank you for visiting {{2}}. Ready for your next {{3}}? Tap below to pick a time. | Book again |
 | `velora_new_booking` | New booking request at {{1}}: {{2}} booked {{3}} on {{4}}. Confirm or decline below. | Confirm, Decline (in that order) |
 | `velora_booking_update` | Hi {{1}}, an update from {{2}}: {{3}} Reply here if you have any questions. | none |
-| `velora_fee_check` | A customer has sent a commitment fee for a booking at {{1}}.<br><br>Customer: {{2}}<br>Booking: {{3}}<br>Amount: KES {{4}}<br>Transaction code: {{5}}<br><br>Please check your M-Pesa messages for this transaction. Tap Paid to confirm the booking, or Not received to cancel it and free the time slot. Footer: Velora Bookings | Paid, Not received (in that order) |
+| `velora_booking_check` | Booking update for {{1}}: {{2}} has a booking for {{3}} and has shared an M-Pesa reference for KES {{4}}.<br><br>Reference: {{5}}<br><br>Please check this reference in your M-Pesa messages, then confirm or decline the booking below. Footer: Velora Bookings | Confirm booking, Decline booking (in that order; they mean Paid / Not received) |
 
-`velora_fee_check` is the owner's alert for a commitment fee (see below). It replaces
-`velora_mpesa_check`, which Meta rejected (2026-12-16): one dense sentence with five variables. Until
+`velora_booking_check` is the owner's alert for a commitment fee (see below). Meta rejected the earlier
+`velora_mpesa_check` and `velora_fee_check` as INCORRECT_CATEGORY (fee/payment wording is not "utility"
+to Meta), so this one reads as a booking update and is submitted with `allow_category_change` (Meta may
+approve it as Marketing instead of rejecting it). Until
 Meta approves it (or if it is ever rejected or paused), the
 check goes out on `velora_new_booking` instead, with the code in the message, and its Confirm / Decline
 buttons count as Paid / Not received.

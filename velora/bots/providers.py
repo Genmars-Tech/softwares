@@ -24,7 +24,7 @@ DEFAULT_TEMPLATES = {
     'booking_confirmed': 'velora_booking_confirmed',
     'follow_up': 'velora_book_again',
     'staff_new_booking': 'velora_new_booking',
-    'mpesa_check': 'velora_fee_check',
+    'mpesa_check': 'velora_booking_check',
     'default': 'velora_booking_update',
 }
 
@@ -165,7 +165,7 @@ def send_template(payload):
 
 
 def mpesa_fallback_payload(notification):
-    """The M-Pesa check on the already-approved new-booking template, until velora_fee_check is approved.
+    """The M-Pesa check on the already-approved new-booking template, until velora_booking_check is approved.
 
     "New booking request at Glow Salon: Jane booked <M-Pesa code ...> on <when>. Confirm or decline below."
     Its Confirm / Decline buttons carry the Paid / Not received answers.
@@ -210,8 +210,8 @@ def template_payload(notification):
         params = [first, business.business_name, booking.service.service_name]
         buttons = [f'again:{business.slug}']
     elif event == 'mpesa_check' and booking is not None and _pending_claim(booking) is not None:
-        # "A customer has sent a commitment fee for a booking at {{1}}. Customer: {{2}} Booking: {{3}}
-        #  Amount: KES {{4}} Transaction code: {{5}} ..." (velora_fee_check)
+        # "Booking update for {{1}}: {{2}} has a booking for {{3}} and has shared an M-Pesa reference
+        #  for KES {{4}}. Reference: {{5}} ..." (velora_booking_check)
         claim = _pending_claim(booking)
         name = templates['mpesa_check']
         params = [business.business_name, booking.customer.full_name,
@@ -251,7 +251,7 @@ class WhatsAppCloudProvider:
             try:
                 return send_template(payload)
             except http.ChatAPIError:
-                # velora_fee_check not approved yet (or rejected): use the approved new-booking template instead.
+                # velora_booking_check not approved yet (or rejected): use the approved new-booking template instead.
                 if notification.event != 'mpesa_check' or _pending_claim(notification.booking) is None:
                     raise
                 return send_template(mpesa_fallback_payload(notification))

@@ -677,7 +677,7 @@ class CommitmentFeeChatTests(BotTestCase):
         # The owner's WhatsApp gets the check (template outside the 24h window) with Paid / Not received.
         claim = booking.commitments.get()
         template = [p for p in self.api.whatsapp() if p['to'] == '254700000000'][-1]['template']
-        self.assertEqual(template['name'], 'velora_fee_check')
+        self.assertEqual(template['name'], 'velora_booking_check')
         params = [p['text'] for p in template['components'][0]['parameters']]
         self.assertEqual([params[1], params[3]], ['Wanjiru Kamau', '500'])
         self.assertEqual(params[4], 'SLK4H7R2TQ')
