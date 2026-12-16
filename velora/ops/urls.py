@@ -23,6 +23,7 @@ urlpatterns = [
     path('admin/users/<int:pk>/', views.UserDetailView.as_view(), name='ops-user'),
     path('admin/users/<int:pk>/action/', views.UserActionView.as_view(), name='ops-user-action'),
     path('admin/payments/', views.PaymentListView.as_view(), name='ops-payments'),
+    path('admin/commitment-fees/', views.CommitmentFeesView.as_view(), name='ops-commitment-fees'),
     path('admin/notifications/', views.NotificationListView.as_view(), name='ops-notifications'),
     path('admin/notifications/<int:pk>/retry/', views.NotificationRetryView.as_view(), name='ops-notification-retry'),
     path('admin/early-access/', views.InviteListView.as_view(), name='ops-invites'),

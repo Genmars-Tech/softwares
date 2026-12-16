@@ -5,7 +5,7 @@ from business.serializers import OwnedBusinessField
 from notifications.models import Notification
 
 from .models import (
-    Booking, BookingEvent, BookingPolicy, Customer, Location, Payment, Resource, TimeOff, WaitlistEntry,
+    Booking, BookingEvent, BookingPolicy, CommitmentPayment, Customer, Location, Payment, Resource, TimeOff, WaitlistEntry,
     WorkingHours,
 )
 
@@ -57,7 +57,38 @@ class BookingPolicySerializer(serializers.ModelSerializer):
         fee = attrs.get('cancellation_fee_percentage')
         if fee is not None and not 0 <= fee <= 100:
             raise serializers.ValidationError({'cancellation_fee_percentage': ['Must be between 0 and 100.']})
+        from .commitments import check_settings
+        for name in ('mpesa_number', 'mpesa_account', 'mpesa_name'):
+            if name in attrs:
+                attrs[name] = ' '.join(str(attrs[name] or '').split())
+        # Only when the fee or its M-Pesa details change, so other settings still save.
+        touched = {'deposit_required', 'mpesa_method', 'mpesa_number', 'mpesa_account'} & set(attrs)
+        errors = check_settings(attrs, self.instance) if touched else {}
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
+
+
+def commitment_row(claim, owner=True):
+    """One M-Pesa code and its check, for the dashboard (owner) or the customer."""
+    if claim is None:
+        return None
+    row = {
+        'id': claim.id, 'code': claim.code, 'amount': str(claim.amount), 'status': claim.status,
+        'status_label': claim.get_status_display(), 'submitted_at': claim.submitted_at,
+        'reviewed_at': claim.reviewed_at,
+    }
+    if owner:
+        row.update({'channel': claim.channel, 'reviewed_via': claim.reviewed_via, 'note': claim.note,
+                    'message': claim.message,
+                    'amount_in_message': str(claim.amount_in_message) if claim.amount_in_message is not None else None})
+    return row
+
+
+def latest_commitment(booking):
+    claims = list(booking.commitments.all())
+    claims.sort(key=lambda c: (c.submitted_at, c.id), reverse=True)
+    return claims[0] if claims else None
 
 
 class LocationSerializer(serializers.ModelSerializer):
@@ -198,6 +229,7 @@ class BookingSerializer(serializers.ModelSerializer):
     balance_due = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     deposit_paid = serializers.BooleanField(read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)
+    commitment = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -207,8 +239,11 @@ class BookingSerializer(serializers.ModelSerializer):
                   'internal_notes', 'price', 'deposit_amount', 'deposit_paid', 'amount_paid', 'balance_due',
                   'cancellation_fee', 'hold_expires_at', 'confirmed_at', 'checked_in_at', 'cancelled_at',
                   'cancelled_by', 'cancellation_reason', 'is_late_cancellation', 'reschedule_count', 'payments',
-                  'manage_token', 'created_at', 'updated_at']
+                  'commitment', 'manage_token', 'created_at', 'updated_at']
         read_only_fields = fields
+
+    def get_commitment(self, obj):
+        return commitment_row(latest_commitment(obj))
 
 
 class BookingCreateSerializer(serializers.Serializer):
@@ -368,10 +403,23 @@ class PublicBookingSerializer(serializers.ModelSerializer):
     business_name = serializers.CharField(source='business.business_name')
     balance_due = serializers.DecimalField(max_digits=10, decimal_places=2)
     deposit_paid = serializers.BooleanField()
+    commitment = serializers.SerializerMethodField()
+    mpesa = serializers.SerializerMethodField()
+
+    def get_commitment(self, obj):
+        return commitment_row(latest_commitment(obj), owner=False)
+
+    def get_mpesa(self, obj):
+        """Where to pay the commitment fee, while the booking waits for it."""
+        if obj.status != Booking.Status.HELD or obj.deposit_amount <= 0:
+            return None
+        from .commitments import payment_details
+        from .services import get_policy
+        return payment_details(get_policy(obj.business))
 
     class Meta:
         model = Booking
-        fields = ['manage_token', 'status', 'status_label', 'service_id', 'service_name', 'duration_minutes',
+        fields = ['commitment', 'mpesa', 'manage_token', 'status', 'status_label', 'service_id', 'service_name', 'duration_minutes',
                   'staff_id', 'staff_name', 'customer_name', 'business_id', 'business_slug', 'business_name', 'start', 'end',
                   'price', 'deposit_amount', 'deposit_paid', 'balance_due', 'cancellation_fee',
                   'hold_expires_at', 'reschedule_count', 'intake_notes']

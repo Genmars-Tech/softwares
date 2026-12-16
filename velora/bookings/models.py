@@ -52,6 +52,27 @@ class BookingPolicy(models.Model):
     hold_minutes = models.PositiveIntegerField(
         default=30, help_text='How long an unpaid booking holds its slot while the deposit is pending'
     )
+    class DepositScope(models.TextChoices):
+        ALL = 'all', 'Every service'
+        SELECTED = 'selected', 'Only services with their own amount'
+
+    # Commitment fee: which services ask for one. "selected" = only services with a fixed amount.
+    deposit_scope = models.CharField(max_length=10, choices=DepositScope.choices, default=DepositScope.ALL)
+
+    class MpesaMethod(models.TextChoices):
+        TILL = 'till', 'Buy Goods (Till number)'
+        PAYBILL = 'paybill', 'Paybill'
+        PHONE = 'phone', 'Send Money (phone number)'
+
+    # Where customers send the commitment fee. They pay outside Velora and type the M-Pesa code,
+    # which the owner checks against their own M-Pesa message.
+    mpesa_method = models.CharField(max_length=10, choices=MpesaMethod.choices, default=MpesaMethod.TILL)
+    mpesa_number = models.CharField(max_length=20, blank=True, default='',
+                                    help_text='Till, Paybill or phone number customers pay to')
+    mpesa_account = models.CharField(max_length=40, blank=True, default='',
+                                     help_text='Paybill account number customers enter')
+    mpesa_name = models.CharField(max_length=80, blank=True, default='',
+                                  help_text='The name M-Pesa shows when customers pay, so they know it is right')
     refund_deposit_on_cancellation = models.BooleanField(
         default=True, help_text='Refund the deposit when a customer cancels within the window'
     )
@@ -360,6 +381,53 @@ class Payment(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class CommitmentPayment(models.Model):
+    """An M-Pesa code a customer sent for a booking's commitment fee, and the owner's answer.
+
+    The customer pays the business directly (till, paybill or phone) and types the code from their
+    M-Pesa message. The owner checks their own M-Pesa messages and taps Paid (the booking is
+    confirmed) or Not received (the booking is not set). Codes are unique across Velora, so one
+    payment can never be used twice.
+    """
+
+    class Status(models.TextChoices):
+        SUBMITTED = 'submitted', 'Waiting for the business to check'
+        CONFIRMED = 'confirmed', 'Paid'
+        REJECTED = 'rejected', 'Not received'
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name='commitments')
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='commitment_payments')
+    code = models.CharField(max_length=12, unique=True)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    # Where the customer sent the code from: web (booking page or link), whatsapp or telegram.
+    channel = models.CharField(max_length=20, default='web')
+    # The M-Pesa message, when the customer pasted all of it (the amount in it is checked).
+    message = models.TextField(blank=True, default='')
+    amount_in_message = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUBMITTED)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='+')
+    # How the owner answered: dashboard, whatsapp, telegram (or admin).
+    reviewed_via = models.CharField(max_length=20, blank=True, default='')
+    note = models.CharField(max_length=255, blank=True, default='')
+    owner_reminded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-submitted_at', '-id']
+        indexes = [models.Index(fields=['business', 'status'])]
+
+    @property
+    def response_minutes(self):
+        if not self.reviewed_at:
+            return None
+        return round((self.reviewed_at - self.submitted_at).total_seconds() / 60)
+
+    def __str__(self):
+        return f'{self.code} · KES {self.amount} · {self.get_status_display()}'
 
 
 class WaitlistEntry(models.Model):

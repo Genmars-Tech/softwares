@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from bookings import commitments
 from bookings import services as booking_services
 from bookings.models import Booking, BookingEvent
 from business.models import Business
@@ -323,10 +324,30 @@ def owner_decide(channel, external_id, booking_id, accept):
         raise BookingError('That booking was not found.')
     if not is_owner_chat(booking.business, channel, external_id):
         raise BookingError('Only the business can confirm or decline bookings.')
+    # On a booking waiting for an M-Pesa check, Confirm / Decline mean Paid / Not received.
+    claim = booking.commitments.filter(status='submitted').first()
+    if claim is not None:
+        commitments.decide(claim, accept, via=channel)
+        booking.refresh_from_db()
+        return booking
     if accept:
         return booking_services.confirm_booking(booking, actor_type=BookingEvent.Actor.OWNER)
     return booking_services.cancel_booking(booking, actor_type=BookingEvent.Actor.OWNER,
                                            reason='Declined by the business in chat', override=True)
+
+
+def owner_mpesa_decide(channel, external_id, claim_id, paid):
+    from bookings.models import CommitmentPayment
+
+    try:
+        claim = CommitmentPayment.objects.select_related('booking', 'business').get(pk=int(claim_id))
+    except (CommitmentPayment.DoesNotExist, TypeError, ValueError):
+        raise BookingError('That payment check was not found.')
+    if not is_owner_chat(claim.business, channel, external_id):
+        raise BookingError('Only the business can confirm M-Pesa payments.')
+    claim = commitments.decide(claim, paid, via=channel)
+    claim.booking.refresh_from_db()
+    return claim
 
 
 def link_owner_telegram(token, chat_id, name):

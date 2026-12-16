@@ -20,6 +20,8 @@ urlpatterns = [
     path('overview/', views.OverviewView.as_view(), name='overview'),
     path('overview/performance/', views.PerformanceView.as_view(), name='overview-performance'),
     path('payments/', views.PaymentsView.as_view(), name='payments'),
+    path('commitments/', views.CommitmentListView.as_view(), name='commitments'),
+    path('commitments/<int:pk>/decide/', views.CommitmentDecideView.as_view(), name='commitment-decide'),
     path('analytics/export/', views.AnalyticsExportView.as_view(), name='analytics-export'),
 
     # Public, customer-facing booking API. <business_id> is the business's
@@ -29,6 +31,7 @@ urlpatterns = [
     path('public/manage/<uuid:token>/reschedule/', views.PublicRescheduleView.as_view(),
          name='public-reschedule'),
     path('public/manage/<uuid:token>/confirm/', views.PublicConfirmView.as_view(), name='public-confirm'),
+    path('public/manage/<uuid:token>/mpesa/', views.PublicMpesaCodeView.as_view(), name='public-mpesa'),
     path('public/manage/<uuid:token>/preferences/', views.PublicPreferencesView.as_view(),
          name='public-preferences'),
     # A staff member's own bookings, behind their private link.
